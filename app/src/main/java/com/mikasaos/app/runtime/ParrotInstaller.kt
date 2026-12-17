@@ -59,10 +59,15 @@ class ParrotInstaller(private val context: Context) {
             extractRootfs(onLog)
             onStep(Step(56, "Configuring Linux environment"))
             configureRootfs(onLog)
-            onStep(Step(66, "Updating Parrot package lists"))
-            updatePackages(onLog)
-            onStep(Step(74, "Installing ${desktop.label} desktop"))
-            installDesktop(desktop, onLog)
+            if (hasDesktop(desktop)) {
+                onStep(Step(66, "Verifying bundled ${desktop.label} desktop"))
+                verifyDesktop(desktop, onLog)
+            } else {
+                onStep(Step(66, "Updating Parrot package lists"))
+                updatePackages(onLog)
+                onStep(Step(74, "Installing ${desktop.label} desktop"))
+                installDesktop(desktop, onLog)
+            }
             onStep(Step(96, "Preparing display hook"))
             prepareDisplayHook(onLog)
         }
@@ -226,6 +231,29 @@ class ParrotInstaller(private val context: Context) {
             if (result.isNotBlank()) stream(result) { line -> onLog(line, TerminalKind.DETAIL) }
         }
         onLog("Root filesystem configured for chroot.", TerminalKind.SUCCESS)
+    }
+
+    private fun desktopBinaries(desktop: Desktop): List<String> = when (desktop) {
+        Desktop.XFCE -> listOf("startxfce4", "xfce4-session")
+        Desktop.LXQT -> listOf("startlxqt", "lxqt-session")
+        Desktop.MATE -> listOf("mate-session", "marco")
+    }
+
+    private fun hasDesktop(desktop: Desktop): Boolean =
+        desktopBinaries(desktop).any { File(rootfsDir, "usr/bin/$it").exists() }
+
+    private fun verifyDesktop(
+        desktop: Desktop,
+        onLog: (String, TerminalKind) -> Unit,
+    ) {
+        val binary = desktopBinaries(desktop).firstOrNull {
+            File(rootfsDir, "usr/bin/$it").exists()
+        }
+        if (binary == null) {
+            onLog("${desktop.label} is missing from the bundled rootfs.", TerminalKind.ERROR)
+            throw IllegalStateException("Bundled ${desktop.label} session is missing")
+        }
+        onLog("Found $binary in the bundled rootfs.", TerminalKind.SUCCESS)
     }
 
     private fun updatePackages(onLog: (String, TerminalKind) -> Unit) {

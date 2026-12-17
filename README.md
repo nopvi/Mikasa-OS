@@ -6,7 +6,7 @@ MikasaOS is an Android application that installs and boots a ParrotOS ARM64 root
 
 - Bundles the official ParrotOS ARM64 root filesystem in the APK and verifies its SHA-256 checksum before installation.
 - Extracts and configures the root filesystem in app-private storage with a live terminal log.
-- Installs XFCE, LXQt, or MATE through Parrot's APT repositories.
+- Ships XFCE preinstalled inside the bundled root filesystem; LXQt and MATE remain available through Parrot's APT repositories as fallbacks.
 - Compiles a socket redirection hook so Linux applications connect to the embedded X server.
 - Mounts the chroot, starts the selected desktop session, and routes touch and keyboard input into it.
 - Keeps the screen in sticky immersive fullscreen mode with no Android status bar, navigation bar, or gesture overlay.
@@ -17,9 +17,9 @@ MikasaOS is an Android application that installs and boots a ParrotOS ARM64 root
 - ARM64 Android device (`arm64-v8a`)
 - Android 9 or newer
 - Working root through Magisk, KernelSU, APatch, or a standard `su` implementation
-- At least 4 GB free storage and a stable internet connection for desktop packages
+- At least 5 GB free storage
 
-The APK bundles the 107 MB ParrotOS root filesystem, so the first install does not download it again. Desktop packages are still installed from Parrot repositories. Keep the app in the foreground until the log reports a completed installation.
+The APK bundles the ParrotOS root filesystem with XFCE already installed, so the default install needs no download and no APT run. Internet is only used if LXQt or MATE is selected. Keep the app in the foreground until the log reports a completed installation.
 
 ## Controls
 

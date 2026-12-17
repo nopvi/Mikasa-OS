@@ -8,3 +8,6 @@ local.properties
 /app/build
 /captures
 /externalNativeBuild
+
+.config/
+sample_data/

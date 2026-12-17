@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,8 +13,8 @@ android {
         applicationId = "com.mikasaos.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -42,11 +44,66 @@ android {
         aidl = true
     }
 
+    androidResources {
+        noCompress += listOf("xz")
+    }
+
     packaging {
         resources {
             excludes += setOf("META-INF/*.kotlin_module")
         }
     }
+}
+
+val prepareBundledRootfs = tasks.register("prepareBundledRootfs") {
+    val partsDir = rootProject.layout.projectDirectory.dir("rootfs").asFile
+    val archiveAsset = rootProject.layout.projectDirectory
+        .file("app/src/main/assets/rootfs/parrot-arm64.tar.xz").asFile
+    val checksumAsset = rootProject.layout.projectDirectory
+        .file("app/src/main/assets/rootfs/parrot-arm64.sha256").asFile
+
+    inputs.dir(partsDir).withPropertyName("rootfsParts").optional()
+    outputs.file(archiveAsset)
+
+    doLast {
+        val parts = partsDir
+            .listFiles { file -> file.name.startsWith("parrot-arm64.tar.xz.part-") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        if (parts.isEmpty()) {
+            if (archiveAsset.exists()) return@doLast
+            throw org.gradle.api.GradleException("Missing bundled rootfs parts in rootfs/")
+        }
+
+        val expectedSize = parts.sumOf { it.length() }
+        if (archiveAsset.exists() && archiveAsset.length() == expectedSize) return@doLast
+
+        archiveAsset.parentFile.mkdirs()
+        archiveAsset.outputStream().use { output ->
+            parts.forEach { part -> part.inputStream().use { it.copyTo(output) } }
+        }
+
+        val expectedHash = checksumAsset.readLines().first().substringBefore(' ').trim()
+        val digest = MessageDigest.getInstance("SHA-256")
+        archiveAsset.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+        if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+            archiveAsset.delete()
+            throw org.gradle.api.GradleException("Bundled rootfs checksum mismatch: $actualHash")
+        }
+        println("Prepared bundled rootfs: ${archiveAsset.length()} bytes ($actualHash)")
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(prepareBundledRootfs)
 }
 
 dependencies {

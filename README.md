@@ -4,7 +4,7 @@ MikasaOS is an Android application that installs and boots a ParrotOS ARM64 root
 
 ## What it does
 
-- Downloads the official ParrotOS ARM64 root filesystem from Parrot Security and verifies its SHA-256 checksum.
+- Bundles the official ParrotOS ARM64 root filesystem in the APK and verifies its SHA-256 checksum before installation.
 - Extracts and configures the root filesystem in app-private storage with a live terminal log.
 - Installs XFCE, LXQt, or MATE through Parrot's APT repositories.
 - Compiles a socket redirection hook so Linux applications connect to the embedded X server.
@@ -17,9 +17,9 @@ MikasaOS is an Android application that installs and boots a ParrotOS ARM64 root
 - ARM64 Android device (`arm64-v8a`)
 - Android 9 or newer
 - Working root through Magisk, KernelSU, APatch, or a standard `su` implementation
-- At least 4 GB free storage and a stable internet connection during the first install
+- At least 4 GB free storage and a stable internet connection for desktop packages
 
-The first install downloads roughly 107 MB and installs a desktop environment from Parrot repositories. Keep the app in the foreground until the log reports a completed installation.
+The APK bundles the 107 MB ParrotOS root filesystem, so the first install does not download it again. Desktop packages are still installed from Parrot repositories. Keep the app in the foreground until the log reports a completed installation.
 
 ## Controls
 
@@ -36,14 +36,16 @@ The first install downloads roughly 107 MB and installs a desktop environment fr
 
 The release build is unsigned. Configure your own signing key if you need an installable release APK.
 
+The root filesystem is stored as `rootfs/parrot-arm64.tar.xz.part-*` because GitHub rejects single Git blobs over 100 MB. The `prepareBundledRootfs` Gradle task reassembles and verifies those parts into `app/src/main/assets/rootfs/parrot-arm64.tar.xz` before packaging, so both APKs contain the root filesystem.
+
 Artifacts are also built by the GitHub Actions workflow in `.github/workflows/build.yml` and uploaded for each successful run.
 
 ## Troubleshooting
 
 - If root is denied, grant `su` access to MikasaOS and press **Install ParrotOS** again.
-- If the checksum verification fails, upstream published a newer root filesystem. Update `app/src/main/assets/rootfs/parrot-arm64.sha256` and rebuild.
+- If the bundled rootfs checksum fails, rebuild the APK from the same `rootfs/parrot-arm64.tar.xz.part-*` files.
 - If the desktop does not appear, open the menu and use **Restart desktop**. The install log keeps the exact commands and exit statuses.
-- If APT reports a key or network error, check connectivity and retry the install step. The root filesystem is reusable when a previous download passed verification.
+- If APT reports a key or network error, check connectivity and retry the install step. The extracted root filesystem is reused on the next attempt.
 
 ## Credits & Acknowledgements
 

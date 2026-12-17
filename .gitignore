@@ -8,6 +8,7 @@ local.properties
 /app/build
 /captures
 /externalNativeBuild
+/app/src/main/assets/rootfs/parrot-arm64.tar.xz
 
 .config/
 sample_data/

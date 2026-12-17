@@ -3,8 +3,6 @@ package com.mikasaos.app.runtime
 import android.content.Context
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 class ParrotInstaller(private val context: Context) {
@@ -25,9 +23,8 @@ class ParrotInstaller(private val context: Context) {
     private val archive = File(downloadDir, ARCHIVE_NAME)
 
     companion object {
-        private const val ROOTFS_URL =
-            "https://deb.parrot.sh/parrot/iso/latest/parrot-arm64.tar.xz"
         private const val ARCHIVE_NAME = "parrot-arm64.tar.xz"
+        private const val ARCHIVE_ASSET = "rootfs/parrot-arm64.tar.xz"
         private const val CHECKSUM_ASSET = "rootfs/parrot-arm64.sha256"
         private const val BUFFER = 64 * 1024
     }
@@ -54,8 +51,8 @@ class ParrotInstaller(private val context: Context) {
             throw RootShell.RootUnavailable("Root access is required to install ParrotOS")
         }
 
-        onStep(Step(2, "Verifying download source"))
-        if (downloadArchive(onLog)) {
+        onStep(Step(2, "Importing bundled ParrotOS rootfs"))
+        if (prepareArchive(onLog)) {
             onStep(Step(35, "Extracting ParrotOS root filesystem"))
             extractRootfs(onLog)
             onStep(Step(56, "Configuring Linux environment"))
@@ -71,7 +68,7 @@ class ParrotInstaller(private val context: Context) {
         onLog("ParrotOS ${desktop.label} installation completed.", TerminalKind.SUCCESS)
     }
 
-    private fun downloadArchive(onLog: (String, TerminalKind) -> Unit): Boolean {
+    private fun prepareArchive(onLog: (String, TerminalKind) -> Unit): Boolean {
         val expectedHash = expectedHash()
         if (archive.exists() && sha256(archive).equals(expectedHash, ignoreCase = true)) {
             onLog("Verified existing rootfs archive: ${archive.name}", TerminalKind.SUCCESS)
@@ -80,75 +77,60 @@ class ParrotInstaller(private val context: Context) {
 
         downloadDir.mkdirs()
         val part = File(downloadDir, "$ARCHIVE_NAME.part")
-        if (part.exists() && sha256(part).equals(expectedHash, ignoreCase = true)) {
-            replaceArchive(part)
-            onLog("Verified resumed rootfs archive: ${archive.name}", TerminalKind.SUCCESS)
-            return true
-        }
-
-        onLog("GET $ROOTFS_URL", TerminalKind.COMMAND)
-        val connection = URL(ROOTFS_URL).openConnection() as HttpURLConnection
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
-        connection.instanceFollowRedirects = true
-        connection.requestMethod = "GET"
+        onLog("cp assets/$ARCHIVE_ASSET ${archive.absolutePath}", TerminalKind.COMMAND)
         try {
-            val code = connection.responseCode
-            onLog("HTTP $code", TerminalKind.INFO)
-            if (code !in 200..299) {
-                throw IllegalStateException("Download failed with HTTP $code")
-            }
-            val total = connection.contentLengthLong
-            onLog(
-                if (total > 0) "Archive size: ${mib(total)} MiB" else "Archive size: unknown",
-                TerminalKind.DETAIL,
-            )
-
-            var copied = 0L
-            var lastPercent = -1
-            FileOutputStream(part, false).use { output ->
-                val buffer = ByteArray(BUFFER)
-                connection.inputStream.use { input ->
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        copied += count
-                        if (total > 0) {
-                            val percent = ((copied * 100) / total).toInt().coerceIn(0, 100)
-                            if (percent / 5 != lastPercent / 5) {
-                                lastPercent = percent
-                                onLog(
-                                    "download: ${mib(copied)} / ${mib(total)} MiB ($percent%)",
-                                    TerminalKind.DETAIL,
-                                )
-                            }
-                        } else if (copied % (16L * 1024 * 1024) < BUFFER) {
-                            onLog("download: ${mib(copied)} MiB", TerminalKind.DETAIL)
-                        }
-                    }
-                }
-                output.fd.sync()
-            }
-
-            val actual = sha256(part)
+            val actual = copyBundledArchive(part, onLog)
             onLog("sha256: $actual", TerminalKind.DETAIL)
             if (!actual.equals(expectedHash, ignoreCase = true)) {
                 part.delete()
                 throw IllegalStateException(
-                    "Rootfs checksum mismatch. Expected $expectedHash. " +
-                        "Update assets/rootfs/parrot-arm64.sha256 for a newer upstream image.",
+                    "Bundled rootfs checksum mismatch. Expected $expectedHash. " +
+                        "Rebuild the APK from the same rootfs parts.",
                 )
             }
-            onLog("Rootfs archive verified.", TerminalKind.SUCCESS)
+            onLog("Bundled rootfs archive verified.", TerminalKind.SUCCESS)
             replaceArchive(part)
             return true
         } catch (error: Exception) {
-            onLog("Download error: ${error.message ?: error::class.simpleName}", TerminalKind.ERROR)
+            onLog("Rootfs import error: ${error.message ?: error::class.simpleName}", TerminalKind.ERROR)
             throw error
-        } finally {
-            connection.disconnect()
         }
+    }
+
+    private fun copyBundledArchive(
+        target: File,
+        onLog: (String, TerminalKind) -> Unit,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val total = runCatching { context.assets.openFd(ARCHIVE_ASSET).length }.getOrNull() ?: -1L
+        var copied = 0L
+        var lastPercent = -1
+        FileOutputStream(target, false).use { output ->
+            context.assets.open(ARCHIVE_ASSET).use { input ->
+                val buffer = ByteArray(BUFFER)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    digest.update(buffer, 0, count)
+                    copied += count
+                    if (total > 0) {
+                        val percent = ((copied * 100) / total).toInt().coerceIn(0, 100)
+                        if (percent / 10 != lastPercent / 10) {
+                            lastPercent = percent
+                            onLog(
+                                "copy asset: ${mib(copied)} / ${mib(total)} MiB ($percent%)",
+                                TerminalKind.DETAIL,
+                            )
+                        }
+                    } else if (copied % (16L * 1024 * 1024) < BUFFER) {
+                        onLog("copy asset: ${mib(copied)} MiB", TerminalKind.DETAIL)
+                    }
+                }
+            }
+            output.fd.sync()
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun replaceArchive(part: File) {
@@ -258,6 +240,8 @@ class ParrotInstaller(private val context: Context) {
             throw IllegalStateException("Failed to compile X11 socket hook")
         }
         marker.writeText(desktopId)
+        archive.delete()
+        onLog("Removed temporary rootfs archive.", TerminalKind.DETAIL)
         onLog("Setup marker written: ${marker.absolutePath}", TerminalKind.SUCCESS)
     }
 

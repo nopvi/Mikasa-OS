@@ -42,8 +42,8 @@ import kotlin.coroutines.resumeWithException
 
 class MainActivity : AppCompatActivity() {
 
-    private val installer = ParrotInstaller(this)
-    private val chrootManager = ChrootManager(this)
+    private lateinit var installer: ParrotInstaller
+    private lateinit var chrootManager: ChrootManager
     private var x11Client: X11ServiceClient? = null
     private var desktopView: LorieView? = null
     private var desktopRunning = false
@@ -67,6 +67,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installer = ParrotInstaller(applicationContext)
+        chrootManager = ChrootManager(applicationContext)
         ImmersiveMode.apply(this)
         buildUi()
         checkInitialState()

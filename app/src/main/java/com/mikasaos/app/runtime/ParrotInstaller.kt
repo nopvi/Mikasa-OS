@@ -213,39 +213,42 @@ class ParrotInstaller(private val context: Context) {
     }
 
     private fun configureRootfs(onLog: (String, TerminalKind) -> Unit) {
-        val commands = listOf(
-            "mkdir -p ${sh(File(rootfsDir, "etc/apt/apt.conf.d").absolutePath)} " +
-                "${sh(File(rootfsDir, "etc/profile.d").absolutePath)} " +
-                "${sh(File(rootfsDir, "mnt/android").absolutePath)} " +
-                "${sh(File(rootfsDir, "run").absolutePath)} " +
-                "${sh(File(rootfsDir, "tmp/runtime-root").absolutePath)}",
-            writeRootFile(
-                File(rootfsDir, "etc/resolv.conf"),
-                "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 8.8.4.4\n",
-            ),
-            writeRootFile(File(rootfsDir, "etc/hostname"), "mikasaos\n"),
-            writeRootFile(
-                File(rootfsDir, "etc/hosts"),
-                "127.0.0.1 localhost\n127.0.0.1 mikasaos\n::1 localhost\n",
-            ),
-            writeRootFile(
-                File(rootfsDir, "etc/apt/apt.conf.d/99-mikasa-sandbox"),
-                "APT::Sandbox::User \"root\";\n",
-            ),
-            writeRootFile(
-                File(rootfsDir, "etc/profile.d/mikasa.sh"),
-                "export DISPLAY=:0\nexport XDG_SESSION_TYPE=x11\nexport XDG_RUNTIME_DIR=/tmp/runtime-root\n",
-            ),
-            "chmod 1777 ${sh(File(rootfsDir, "tmp").absolutePath)} && " +
-                "chmod 0700 ${sh(File(rootfsDir, "tmp/runtime-root").absolutePath)} && " +
-                "rm -rf ${sh(File(rootfsDir, "root/Shared").absolutePath)} && " +
-                "ln -s /mnt/android ${sh(File(rootfsDir, "root/Shared").absolutePath)}",
+        val setup = "mkdir -p ${sh(File(rootfsDir, "etc/apt/apt.conf.d").absolutePath)} " +
+            "${sh(File(rootfsDir, "etc/profile.d").absolutePath)} " +
+            "${sh(File(rootfsDir, "mnt/android").absolutePath)} " +
+            "${sh(File(rootfsDir, "run").absolutePath)} " +
+            "${sh(File(rootfsDir, "tmp/runtime-root").absolutePath)}"
+        onLog(setup, TerminalKind.COMMAND)
+        rootShell.exec(setup).also { if (it.isNotBlank()) stream(it) { line -> onLog(line, TerminalKind.DETAIL) } }
+
+        installTextFile(
+            File(rootfsDir, "etc/resolv.conf"),
+            "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 8.8.4.4\n",
+            onLog,
         )
-        commands.forEach { command ->
-            onLog(command, TerminalKind.COMMAND)
-            val result = rootShell.exec(command)
-            if (result.isNotBlank()) stream(result) { line -> onLog(line, TerminalKind.DETAIL) }
-        }
+        installTextFile(File(rootfsDir, "etc/hostname"), "mikasaos\n", onLog)
+        installTextFile(
+            File(rootfsDir, "etc/hosts"),
+            "127.0.0.1 localhost\n127.0.0.1 mikasaos\n::1 localhost\n",
+            onLog,
+        )
+        installTextFile(
+            File(rootfsDir, "etc/apt/apt.conf.d/99-mikasa-sandbox"),
+            "APT::Sandbox::User \"root\";\n",
+            onLog,
+        )
+        installTextFile(
+            File(rootfsDir, "etc/profile.d/mikasa.sh"),
+            "export DISPLAY=:0\nexport XDG_SESSION_TYPE=x11\nexport XDG_RUNTIME_DIR=/tmp/runtime-root\n",
+            onLog,
+        )
+
+        val finalize = "chmod 1777 ${sh(File(rootfsDir, "tmp").absolutePath)} && " +
+            "chmod 0700 ${sh(File(rootfsDir, "tmp/runtime-root").absolutePath)} && " +
+            "rm -rf ${sh(File(rootfsDir, "root/Shared").absolutePath)} && " +
+            "ln -s /mnt/android ${sh(File(rootfsDir, "root/Shared").absolutePath)}"
+        onLog(finalize, TerminalKind.COMMAND)
+        rootShell.exec(finalize).also { if (it.isNotBlank()) stream(it) { line -> onLog(line, TerminalKind.DETAIL) } }
         onLog("Root filesystem configured for chroot.", TerminalKind.SUCCESS)
     }
 
@@ -297,11 +300,18 @@ class ParrotInstaller(private val context: Context) {
     private fun prepareDisplayHook(onLog: (String, TerminalKind) -> Unit) {
         val source = File(rootfsDir, "usr/local/src/mikasa_socket_hook.c")
         val library = File(rootfsDir, "usr/local/lib/libmikasa-socket-hook.so")
-        val content = context.assets.open("desktop/mikasa_socket_hook.c")
-            .bufferedReader()
-            .use { it.readText() }
         onLog("install -D mikasa_socket_hook.c ${source.absolutePath}", TerminalKind.COMMAND)
-        rootShell.exec(writeRootFile(source, content))
+        val copied = runCatching {
+            context.assets.open("desktop/mikasa_socket_hook.c").use { input ->
+                installFile(source, input)
+            }
+            true
+        }.onFailure {
+            onLog("Could not copy socket hook source: ${it.message ?: it::class.simpleName}", TerminalKind.ERROR)
+        }.getOrDefault(false)
+        if (!copied || !source.exists()) {
+            throw IllegalStateException("Failed to install X11 socket hook source")
+        }
         val compile =
             "gcc -O2 -shared -fPIC -ldl -o ${sh(library.absolutePath)} ${sh(source.absolutePath)}"
         onLog(compile, TerminalKind.COMMAND)
@@ -331,10 +341,24 @@ class ParrotInstaller(private val context: Context) {
         return exit
     }
 
-    private fun writeRootFile(target: File, content: String): String {
-        val escaped = content.replace("'", "'\"'\"'")
-        return "mkdir -p ${sh(target.parentFile?.absolutePath ?: rootfsDir.absolutePath)} && " +
-            "printf '%s' ${sh(escaped)} > ${sh(target.absolutePath)}"
+    private fun installTextFile(
+        target: File,
+        content: String,
+        onLog: (String, TerminalKind) -> Unit,
+    ) {
+        onLog("install ${target.absolutePath}", TerminalKind.COMMAND)
+        content.byteInputStream().use { input -> installFile(target, input) }
+    }
+
+    private fun installFile(target: File, input: java.io.InputStream) {
+        target.parentFile?.let { parent ->
+            rootShell.exec("mkdir -p ${sh(parent.absolutePath)}")
+        }
+        val command = "cat > ${sh(target.absolutePath)}"
+        val exit = rootShell.execWithInput(command, input) { }
+        if (exit != 0) {
+            throw IllegalStateException("Failed to write ${target.absolutePath} (exit $exit)")
+        }
     }
 
     private fun expectedHash(): String =

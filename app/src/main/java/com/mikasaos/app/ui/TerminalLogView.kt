@@ -12,6 +12,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.max
 
 class TerminalLogView @JvmOverloads constructor(
     context: Context,
@@ -29,6 +30,7 @@ class TerminalLogView @JvmOverloads constructor(
     }
 
     private var followOutput = true
+    private val maxChars = 120_000
 
     init {
         setBackgroundColor(Color.rgb(7, 10, 16))
@@ -59,6 +61,7 @@ class TerminalLogView @JvmOverloads constructor(
             spans.setSpan(StyleSpan(Typeface.BOLD), 0, spans.length, 0)
         }
         output.append(spans)
+        trimIfNeeded()
         if (followOutput) post { fullScroll(View.FOCUS_DOWN) }
     }
 
@@ -71,6 +74,15 @@ class TerminalLogView @JvmOverloads constructor(
     fun clear() {
         output.text = ""
         followOutput = true
+    }
+
+    private fun trimIfNeeded() {
+        val text = output.text ?: return
+        if (text.length <= maxChars) return
+        val cut = max(0, text.length - maxChars)
+        var start = text.indexOf('\n', cut)
+        if (start < 0) start = cut
+        output.text = text.subSequence(start.coerceAtMost(text.length), text.length)
     }
 
     private fun dp(value: Int): Int =

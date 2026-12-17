@@ -28,7 +28,7 @@ class ParrotInstaller(private val context: Context) {
         private const val ARCHIVE_NAME = "parrot-arm64.tar.xz"
         private const val ARCHIVE_ASSET = "rootfs/parrot-arm64.tar.xz"
         private const val CHECKSUM_ASSET = "rootfs/parrot-arm64.sha256"
-        private const val BUFFER = 64 * 1024
+        private const val BUFFER = 256 * 1024
     }
 
     fun executeRootCheck(): Boolean = rootShell.hasRoot()
@@ -54,18 +54,18 @@ class ParrotInstaller(private val context: Context) {
         }
 
         onStep(Step(2, "Importing bundled ParrotOS rootfs"))
-        if (prepareArchive(onLog)) {
+        if (prepareArchive(onLog, onStep)) {
             onStep(Step(35, "Extracting ParrotOS root filesystem"))
-            extractRootfs(onLog)
-            onStep(Step(56, "Configuring Linux environment"))
+            extractRootfs(onLog, onStep)
+            onStep(Step(78, "Configuring Linux environment"))
             configureRootfs(onLog)
             if (hasDesktop(desktop)) {
-                onStep(Step(66, "Verifying bundled ${desktop.label} desktop"))
+                onStep(Step(84, "Verifying bundled ${desktop.label} desktop"))
                 verifyDesktop(desktop, onLog)
             } else {
-                onStep(Step(66, "Updating Parrot package lists"))
+                onStep(Step(84, "Updating Parrot package lists"))
                 updatePackages(onLog)
-                onStep(Step(74, "Installing ${desktop.label} desktop"))
+                onStep(Step(90, "Installing ${desktop.label} desktop"))
                 installDesktop(desktop, onLog)
             }
             onStep(Step(96, "Preparing display hook"))
@@ -75,7 +75,10 @@ class ParrotInstaller(private val context: Context) {
         onLog("ParrotOS ${desktop.label} installation completed.", TerminalKind.SUCCESS)
     }
 
-    private fun prepareArchive(onLog: (String, TerminalKind) -> Unit): Boolean {
+    private fun prepareArchive(
+        onLog: (String, TerminalKind) -> Unit,
+        onStep: (Step) -> Unit,
+    ): Boolean {
         val expectedHash = expectedHash()
         if (archive.exists() && sha256(archive).equals(expectedHash, ignoreCase = true)) {
             onLog("Verified existing rootfs archive: ${archive.name}", TerminalKind.SUCCESS)
@@ -86,7 +89,7 @@ class ParrotInstaller(private val context: Context) {
         val part = File(downloadDir, "$ARCHIVE_NAME.part")
         onLog("cp assets/$ARCHIVE_ASSET ${archive.absolutePath}", TerminalKind.COMMAND)
         try {
-            val actual = copyBundledArchive(part, onLog)
+            val actual = copyBundledArchive(part, onLog, onStep)
             onLog("sha256: $actual", TerminalKind.DETAIL)
             if (!actual.equals(expectedHash, ignoreCase = true)) {
                 part.delete()
@@ -107,11 +110,13 @@ class ParrotInstaller(private val context: Context) {
     private fun copyBundledArchive(
         target: File,
         onLog: (String, TerminalKind) -> Unit,
+        onStep: (Step) -> Unit,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val total = runCatching { context.assets.openFd(ARCHIVE_ASSET).length }.getOrNull() ?: -1L
         var copied = 0L
         var lastPercent = -1
+        var lastLogAt = System.currentTimeMillis()
         FileOutputStream(target, false).use { output ->
             context.assets.open(ARCHIVE_ASSET).use { input ->
                 val buffer = ByteArray(BUFFER)
@@ -121,22 +126,27 @@ class ParrotInstaller(private val context: Context) {
                     output.write(buffer, 0, count)
                     digest.update(buffer, 0, count)
                     copied += count
+                    val now = System.currentTimeMillis()
                     if (total > 0) {
                         val percent = ((copied * 100) / total).toInt().coerceIn(0, 100)
-                        if (percent / 10 != lastPercent / 10) {
+                        if (percent / 10 != lastPercent / 10 && now - lastLogAt >= 700) {
                             lastPercent = percent
+                            lastLogAt = now
+                            onStep(Step(2 + (percent * 28 / 100), "Importing bundled ParrotOS rootfs ($percent%)"))
                             onLog(
                                 "copy asset: ${mib(copied)} / ${mib(total)} MiB ($percent%)",
                                 TerminalKind.DETAIL,
                             )
                         }
-                    } else if (copied % (16L * 1024 * 1024) < BUFFER) {
+                    } else if (now - lastLogAt >= 1500) {
+                        lastLogAt = now
                         onLog("copy asset: ${mib(copied)} MiB", TerminalKind.DETAIL)
                     }
                 }
             }
             output.fd.sync()
         }
+        onLog("copy asset: ${mib(copied)} / ${mib(total.coerceAtLeast(copied))} MiB (100%)", TerminalKind.DETAIL)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -145,7 +155,10 @@ class ParrotInstaller(private val context: Context) {
         if (!part.renameTo(archive)) throw IllegalStateException("Could not finalize rootfs archive")
     }
 
-    private fun extractRootfs(onLog: (String, TerminalKind) -> Unit) {
+    private fun extractRootfs(
+        onLog: (String, TerminalKind) -> Unit,
+        onStep: (Step) -> Unit,
+    ) {
         val stage = File(baseDir, "rootfs-stage")
         onLog("rm -rf ${stage.absolutePath} ${rootfsDir.absolutePath}", TerminalKind.COMMAND)
         rootShell.exec("rm -rf ${sh(stage.absolutePath)} ${sh(rootfsDir.absolutePath)} && mkdir -p ${sh(stage.absolutePath)}")
@@ -155,6 +168,7 @@ class ParrotInstaller(private val context: Context) {
         )
         var decoded = 0L
         var lastReport = 0L
+        var lastLogAt = System.currentTimeMillis()
         val exit = archive.inputStream().use { raw ->
             val xz = XZInputStream(raw)
             val progress = object : FilterInputStream(xz) {
@@ -162,8 +176,12 @@ class ParrotInstaller(private val context: Context) {
                     val count = super.read(buffer, offset, length)
                     if (count > 0) {
                         decoded += count
-                        if (decoded - lastReport >= 32L * 1024 * 1024) {
+                        val now = System.currentTimeMillis()
+                        if (decoded - lastReport >= 64L * 1024 * 1024 && now - lastLogAt >= 1500) {
                             lastReport = decoded
+                            lastLogAt = now
+                            val pct = (35 + ((decoded / (1024L * 1024L * 1024L)).coerceAtMost(3) * 12)).toInt()
+                            onStep(Step(pct.coerceIn(35, 72), "Extracting ParrotOS root filesystem"))
                             onLog("decompress: ${mib(decoded)} MiB", TerminalKind.DETAIL)
                         }
                     }
@@ -172,11 +190,9 @@ class ParrotInstaller(private val context: Context) {
             }
             progress.use { tarInput ->
                 rootShell.execWithInput(
-                    "tar -xvf /proc/self/fd/0 -C ${sh(stage.absolutePath)}",
+                    "tar -xf /proc/self/fd/0 -C ${sh(stage.absolutePath)}",
                     tarInput,
-                ) { chunk ->
-                    stream(chunk) { line -> onLog(line, TerminalKind.DETAIL) }
-                }
+                ) { }
             }
         }
         if (exit != 0) {

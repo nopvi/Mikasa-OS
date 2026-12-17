@@ -487,6 +487,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Volatile private var lastDetailUiAt = 0L
+
     private fun log(message: String, kind: TerminalKind) {
         val mapped = when (kind) {
             TerminalKind.COMMAND -> TerminalLogView.Kind.COMMAND
@@ -496,9 +498,15 @@ class MainActivity : AppCompatActivity() {
             TerminalKind.WARNING -> TerminalLogView.Kind.WARNING
             TerminalKind.ERROR -> TerminalLogView.Kind.ERROR
         }
+        val now = SystemClock.elapsedRealtime()
+        val important = kind != TerminalKind.DETAIL
+        if (!important && now - lastDetailUiAt < 200) return
+        if (!important) lastDetailUiAt = now
         runOnUiThread {
             terminal.append(message, mapped)
-            statusDetail.text = message
+            if (important || SystemClock.elapsedRealtime() - lastDetailUiAt < 250) {
+                statusDetail.text = message.take(140)
+            }
         }
     }
 

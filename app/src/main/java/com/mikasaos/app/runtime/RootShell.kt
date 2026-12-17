@@ -82,11 +82,17 @@ class RootShell {
             .redirectErrorStream(true)
             .start()
         val reader = Thread {
-            process.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line -> onOutput(line) }
+            val buffer = CharArray(4096)
+            process.inputStream.bufferedReader().use { inputReader ->
+                while (true) {
+                    val count = inputReader.read(buffer)
+                    if (count < 0) break
+                    onOutput(String(buffer, 0, count))
+                }
             }
         }.apply { isDaemon = true; start() }
 
+        var writeError: Exception? = null
         try {
             process.outputStream.use { output ->
                 val buffer = ByteArray(64 * 1024)
@@ -96,9 +102,14 @@ class RootShell {
                     output.write(buffer, 0, count)
                 }
             }
+        } catch (error: Exception) {
+            writeError = error
         } finally {
             reader.join()
             process.waitFor()
+        }
+        if (writeError != null && process.exitValue() != 0) {
+            throw writeError
         }
         return process.exitValue()
     }

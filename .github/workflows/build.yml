@@ -21,26 +21,32 @@ jobs:
           java-version: '17'
 
       - name: Install SDK packages
-        shell: bash -x
+        shell: bash
         run: |
+          set -x
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager --licenses > /dev/null
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Gradle environment
-        shell: bash -x
+        shell: bash
         run: |
+          set -x
           chmod +x ./gradlew
           ./gradlew --version
 
       - name: Resolve dependencies
-        shell: bash -x
-        run: ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --info --stacktrace
+        shell: bash
+        run: |
+          set -x
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --info --stacktrace
 
       - name: Build debug and release APK
-        shell: bash -x
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --info --stacktrace
+        shell: bash
+        run: |
+          set -x
+          ./gradlew :app:assembleDebug :app:assembleRelease --info --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

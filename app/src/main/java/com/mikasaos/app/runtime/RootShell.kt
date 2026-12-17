@@ -1,6 +1,7 @@
 package com.mikasaos.app.runtime
 
 import java.io.File
+import java.io.InputStream
 
 class RootShell {
 
@@ -72,6 +73,33 @@ class RootShell {
             onOutput(String(buffer, 0, count))
         }
         process.waitFor()
+        return process.exitValue()
+    }
+
+    fun execWithInput(script: String, input: InputStream, onOutput: (String) -> Unit): Int {
+        val su = findSu() ?: throw RootUnavailable("No su binary found on this device")
+        val process = ProcessBuilder(su, "-c", script)
+            .redirectErrorStream(true)
+            .start()
+        val reader = Thread {
+            process.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line -> onOutput(line) }
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            process.outputStream.use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+            }
+        } finally {
+            reader.join()
+            process.waitFor()
+        }
         return process.exitValue()
     }
 

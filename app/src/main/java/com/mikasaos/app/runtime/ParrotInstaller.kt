@@ -1,8 +1,10 @@
 package com.mikasaos.app.runtime
 
 import android.content.Context
+import org.tukaani.xz.XZInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.security.MessageDigest
 
 class ParrotInstaller(private val context: Context) {
@@ -143,16 +145,40 @@ class ParrotInstaller(private val context: Context) {
         onLog("rm -rf ${stage.absolutePath} ${rootfsDir.absolutePath}", TerminalKind.COMMAND)
         rootShell.exec("rm -rf ${sh(stage.absolutePath)} ${sh(rootfsDir.absolutePath)} && mkdir -p ${sh(stage.absolutePath)}")
         onLog(
-            "tar -xJvf ${archive.absolutePath} -C ${stage.absolutePath}",
+            "xz (in-process): ${archive.absolutePath} | tar -xvf /proc/self/fd/0 -C ${stage.absolutePath}",
             TerminalKind.COMMAND,
         )
-        val exit = rootShell.exec("tar -xJvf ${sh(archive.absolutePath)} -C ${sh(stage.absolutePath)}") { chunk ->
-            stream(chunk) { line -> onLog(line, TerminalKind.DETAIL) }
+        var decoded = 0L
+        var lastReport = 0L
+        val exit = archive.inputStream().use { raw ->
+            val xz = XZInputStream(raw)
+            val progress = object : FilterInputStream(xz) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val count = super.read(buffer, offset, length)
+                    if (count > 0) {
+                        decoded += count
+                        if (decoded - lastReport >= 32L * 1024 * 1024) {
+                            lastReport = decoded
+                            onLog("decompress: ${mib(decoded)} MiB", TerminalKind.DETAIL)
+                        }
+                    }
+                    return count
+                }
+            }
+            progress.use { tarInput ->
+                rootShell.execWithInput(
+                    "tar -xvf /proc/self/fd/0 -C ${sh(stage.absolutePath)}",
+                    tarInput,
+                ) { chunk ->
+                    stream(chunk) { line -> onLog(line, TerminalKind.DETAIL) }
+                }
+            }
         }
         if (exit != 0) {
             onLog("tar exited with status $exit", TerminalKind.ERROR)
             throw IllegalStateException("Rootfs extraction failed (tar exit $exit)")
         }
+        onLog("Decompressed ${mib(decoded)} MiB of tar data.", TerminalKind.SUCCESS)
 
         val extracted = File(stage, "parrot-arm64")
         if (!File(extracted, "usr/bin/bash").exists()) {

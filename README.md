@@ -53,6 +53,7 @@ Artifacts are also built by the GitHub Actions workflow in `.github/workflows/bu
 - **Parrot Security / ParrotOS** — the operating system environment, ARM64 root filesystem, and package repositories. <https://www.parrotsec.org>
 - **Termux:X11 / Xlorie** — embedded X server, native renderer, and Android touch/keyboard input code. <https://github.com/termux/termux-x11>
 - **NativOS socket hook** — maps filesystem X11 sockets to the embedded server's abstract socket. <https://github.com/orailnoor/NativOS/blob/main/android/socket_hook.c>
+- **XZ for Java** — in-process XZ decompression so Android's `tar` does not need an external `xz` binary. <https://tukaani.org/xz/java.html>
 - **AndroidX, Kotlin, and Kotlin Coroutines** — Android framework, lifecycle, and asynchronous installation work. <https://developer.android.com>
 
 MikasaOS is an independent project and is not affiliated with or endorsed by Parrot Security, Termux, or the NativOS project. Each bundled component keeps its own license. NativOS is distributed under the GNU GPL v3.0; Termux:X11 and Xlorie are distributed under the GNU GPL v3.0.

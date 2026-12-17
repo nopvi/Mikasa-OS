@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mikasa_black">#05070C</color>
+    <color name="mikasa_surface">#0D1119</color>
+    <color name="mikasa_surface_raised">#151B27</color>
+    <color name="mikasa_green">#4ADE80</color>
+    <color name="mikasa_red">#FF5C72</color>
+    <color name="mikasa_amber">#FBBF24</color>
+    <color name="mikasa_text">#E8EDF5</color>
+    <color name="mikasa_muted">#8A94A8</color>
+    <color name="mikasa_accent">#6C8BFF</color>
+    <color name="ic_launcher_background">#101018</color>
+</resources>
